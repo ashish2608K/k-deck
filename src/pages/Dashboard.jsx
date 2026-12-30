@@ -1,14 +1,45 @@
 
 import { useState } from "react";
 import { Plus, MoreHorizontal, Wifi, Monitor } from "lucide-react";
-import { defaultButtons } from "../data/defaultButtons";
+import useButtons from "../hooks/useButtons";
 import DeckButton from "../components/DeckButton";
+import ActionModal from "../components/ActionModal";
 
 export default function Dashboard() {
-  const [buttons] = useState(defaultButtons);
+  const {
+    buttons,
+    addButton,
+    updateButton,
+    deleteButton,
+  } = useButtons();
 
-  function handleAddButton() {
-    alert("Add Button configuration is coming next!");
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingButton, setEditingButton] = useState(null);
+
+  function handleAdd() {
+    setEditingButton(null);
+    setIsModalOpen(true);
+  }
+
+  function handleEdit(button) {
+    setEditingButton(button);
+    setIsModalOpen(true);
+  }
+
+  function handleSave(button) {
+    if (editingButton) {
+      updateButton(editingButton.id, button);
+    } else {
+      addButton(button);
+    }
+  }
+
+  function handleDelete(id) {
+    const confirmed = window.confirm(
+      "Are you sure you want to delete this button?"
+    );
+
+    if (confirmed) deleteButton(id);
   }
 
   return (
@@ -38,7 +69,7 @@ export default function Dashboard() {
           <p>Everything you need, one tap away.</p>
         </div>
 
-        <button className="primary-button" onClick={handleAddButton}>
+        <button className="primary-button" onClick={handleAdd}>
           <Plus size={17} />
           Add button
         </button>
@@ -49,10 +80,10 @@ export default function Dashboard() {
           <div className="panel-header">
             <div>
               <h3>My Stream Deck</h3>
-              <span>3 × 3 button layout</span>
+              <span>{buttons.length} configured buttons</span>
             </div>
 
-            <button className="icon-button">
+            <button className="icon-button" onClick={handleAdd}>
               <MoreHorizontal size={19} />
             </button>
           </div>
@@ -62,13 +93,26 @@ export default function Dashboard() {
               <DeckButton
                 key={button.id}
                 button={button}
-                onAdd={handleAddButton}
+                onEdit={handleEdit}
+                onDelete={handleDelete}
               />
             ))}
+
+            {buttons.length < 9 &&
+              Array.from({ length: 9 - buttons.length }).map((_, index) => (
+                <button
+                  key={`empty-${index}`}
+                  className="deck-button empty-deck-button"
+                  onClick={handleAdd}
+                >
+                  <Plus size={25} />
+                  <span>Add button</span>
+                </button>
+              ))}
           </div>
 
           <div className="deck-footer">
-            <span>9 BUTTONS</span>
+            <span>{buttons.length} BUTTONS</span>
             <span>PROFILE: DEVELOPER</span>
           </div>
         </div>
@@ -105,6 +149,13 @@ export default function Dashboard() {
           </div>
         </div>
       </section>
+
+      <ActionModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        onSave={handleSave}
+        editingButton={editingButton}
+      />
     </main>
   );
 }

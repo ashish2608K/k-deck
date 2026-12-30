@@ -1,11 +1,7 @@
 
-const { contextBridge } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("nexdeck", {
-  platform: process.platform,
-
-  getAppInfo: () => ({
-    name: "NEXDECK",
-    version: "1.0.0"
-  })
+  launchAction: (action) =>
+    ipcRenderer.invoke("nexdeck:launch-action", action),
 });
