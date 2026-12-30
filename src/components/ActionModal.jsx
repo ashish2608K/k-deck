@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { X, Globe, AppWindow, Folder, Layers } from "lucide-react";
 import IconPicker, { getButtonIcon } from "./IconPicker";
@@ -6,22 +5,49 @@ import IconPicker, { getButtonIcon } from "./IconPicker";
 const actionTypes = [
   { id: "url", label: "Website", icon: Globe },
   { id: "application", label: "Application", icon: AppWindow },
-  { id: "folder", label: "File / Folder", icon: Folder },
+  { id: "folder", label: "Folder", icon: Folder },
   { id: "multi", label: "Multiple URLs", icon: Layers },
 ];
 
-export default function ActionModal({
-  isOpen,
-  onClose,
-  onSave,
-  editingButton,
-}) {
+const fieldLabels = {
+  url: "Website URL",
+  application: "Application (pick from the list, or Browse)",
+  folder: "Folder path",
+  multi: "Website URLs (one per line)",
+};
+
+const placeholders = {
+  url: "https://claude.ai",
+  application: "Choose an .exe file",
+  folder: "C:\\Users\\YourName\\Documents",
+  multi: "https://youtube.com\nhttps://github.com",
+};
+
+function isWebUrl(text) {
+  try {
+    return ["http:", "https:"].includes(new URL(text).protocol);
+  } catch {
+    return false;
+  }
+}
+
+export default function ActionModal({ isOpen, onClose, onSave, editingButton }) {
   const [name, setName] = useState("");
   const [type, setType] = useState("url");
   const [value, setValue] = useState("");
   const [iconKey, setIconKey] = useState("website");
   const [browser, setBrowser] = useState("chrome");
   const [error, setError] = useState("");
+  const [installed, setInstalled] = useState([]);
+
+  useEffect(() => {
+    if (!isOpen || type !== "application") return;
+
+    window.nexdeck
+      .listApps()
+      .then(setInstalled)
+      .catch(() => setError("Couldn't list installed apps. Use Browse instead."));
+  }, [isOpen, type]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -36,6 +62,25 @@ export default function ActionModal({
 
   if (!isOpen) return null;
 
+  function changeType(nextType) {
+    if (nextType === type) return;
+    setType(nextType);
+    setValue("");
+    setError("");
+  }
+
+  async function handleBrowse() {
+    try {
+      const file = await window.nexdeck.pickApp();
+      if (file) {
+        setValue(file);
+        setError("");
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   function handleSubmit(event) {
     event.preventDefault();
 
@@ -47,42 +92,26 @@ export default function ActionModal({
       return;
     }
 
-    if (type === "url") {
-      try {
-        const parsed = new URL(cleanValue);
-
-        if (!["http:", "https:"].includes(parsed.protocol)) {
-          throw new Error("Invalid protocol");
-        }
-      } catch {
-        setError("Enter a valid HTTP or HTTPS website URL.");
-        return;
-      }
+    if (type === "url" && !isWebUrl(cleanValue)) {
+      setError("Enter a valid HTTP or HTTPS website URL.");
+      return;
     }
 
     if (type === "multi") {
       const urls = cleanValue.split("\n").map((url) => url.trim()).filter(Boolean);
 
-      if (!urls.length || urls.some((url) => {
-        try {
-          return !["http:", "https:"].includes(new URL(url).protocol);
-        } catch {
-          return true;
-        }
-      })) {
+      if (!urls.every(isWebUrl)) {
         setError("Enter valid HTTP or HTTPS URLs, one per line.");
         return;
       }
     }
-
-    const selectedIcon = getButtonIcon(iconKey);
 
     onSave({
       name: cleanName,
       type,
       value: cleanValue,
       iconKey,
-      color: selectedIcon.color,
+      color: getButtonIcon(iconKey).color,
       browser,
     });
 
@@ -90,9 +119,12 @@ export default function ActionModal({
   }
 
   return (
-    <div className="modal-overlay" onMouseDown={(e) => {
-      if (e.target === e.currentTarget) onClose();
-    }}>
+    <div
+      className="modal-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <form className="action-modal" onSubmit={handleSubmit}>
         <div className="modal-header">
           <div>
@@ -126,7 +158,7 @@ export default function ActionModal({
                   type="button"
                   key={item.id}
                   className={`action-type ${type === item.id ? "selected" : ""}`}
-                  onClick={() => setType(item.id)}
+                  onClick={() => changeType(item.id)}
                 >
                   <Icon size={18} />
                   <span>{item.label}</span>
@@ -135,34 +167,50 @@ export default function ActionModal({
             })}
           </div>
 
-          <label className="field-label">
-            {type === "url" && "Website URL"}
-            {type === "application" && "Application command or executable path"}
-            {type === "folder" && "File or folder path"}
-            {type === "multi" && "Website URLs (one per line)"}
-          </label>
+          <label className="field-label">{fieldLabels[type]}</label>
+
+          {type === "application" && (
+            <select
+              className="form-input"
+              value={value.startsWith("app:") ? value : ""}
+              onChange={(e) => {
+                setValue(e.target.value);
+                const app = installed.find((a) => `app:${a.id}` === e.target.value);
+                if (app && !name.trim()) setName(app.name.slice(0, 30));
+              }}
+            >
+              <option value="">
+                {installed.length ? "Choose an installed app" : "Loading apps..."}
+              </option>
+              {installed.map((a) => (
+                <option key={a.id} value={`app:${a.id}`}>{a.name}</option>
+              ))}
+            </select>
+          )}
 
           {type === "multi" ? (
             <textarea
               className="form-input form-textarea"
-              placeholder={"https://youtube.com\nhttps://github.com"}
+              placeholder={placeholders.multi}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               rows={3}
             />
           ) : (
-            <input
-              className="form-input"
-              placeholder={
-                type === "url"
-                  ? "https://claude.ai"
-                  : type === "application"
-                    ? "code or C:\\Program Files\\..."
-                    : "C:\\Users\\YourName\\Documents"
-              }
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-            />
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                className="form-input"
+                style={{ flex: 1, minWidth: 0 }}
+                placeholder={placeholders[type]}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+              {type === "application" && (
+                <button type="button" className="secondary-button" onClick={handleBrowse}>
+                  Browse
+                </button>
+              )}
+            </div>
           )}
 
           {type === "url" && (

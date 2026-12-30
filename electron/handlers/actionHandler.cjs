@@ -1,6 +1,6 @@
 // electron/handlers/actionHandler.cjs
-const { ipcMain, shell } = require('electron')
-const { spawn } = require('node:child_process')
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron')
+const { spawn, execFile } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 
@@ -21,10 +21,47 @@ const apps = {
   wt: () => 'wt.exe', // Windows app alias, resolved through PATH
 }
 
+// Paths the person picked with Browse. Only the main process writes this list.
+const listFile = () => path.join(app.getPath('userData'), 'approved-apps.json')
+function approved() {
+  try { return JSON.parse(fs.readFileSync(listFile(), 'utf8')) } catch { return [] }
+}
+
+async function pickApp(event) {
+  const { canceled, filePaths } = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+    title: 'Choose an application',
+    properties: ['openFile'],
+    filters: [{ name: 'Applications', extensions: ['exe'] }],
+  })
+  if (canceled) return null
+  const [file] = filePaths
+  if (path.extname(file).toLowerCase() !== '.exe') return null
+  fs.writeFileSync(listFile(), JSON.stringify([...new Set([...approved(), file])]))
+  return file
+}
+
+// Everything in the Start menu, including Microsoft Store apps. The command is fixed.
+const listApps = () =>
+  new Promise((resolve, reject) => {
+    const script = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json @(Get-StartApps)'
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, maxBuffer: 5 * 1024 * 1024 },
+      (error, stdout) => {
+        if (error) return reject(error)
+        try {
+          resolve(JSON.parse(stdout)
+            .filter((a) => a.AppID && !/^https?:/i.test(a.AppID) && !/uninstall/i.test(a.Name))
+            .map((a) => ({ name: a.Name, id: a.AppID }))
+            .sort((a, b) => a.name.localeCompare(b.name)))
+        } catch (parseError) { reject(parseError) }
+      })
+  })
+
 // Resolves only once Windows has actually started the process.
 const run = (file, args = []) =>
   new Promise((resolve, reject) => {
-    const child = spawn(file, args, { detached: true, stdio: 'ignore' })
+    const cwd = path.isAbsolute(file) ? path.dirname(file) : undefined
+    const child = spawn(file, args, { cwd, detached: true, stdio: 'ignore' })
     child.once('error', reject)
     child.once('spawn', () => { child.unref(); resolve() })
   })
@@ -58,14 +95,29 @@ async function launch({ type, value, browser } = {}) {
     return
   }
   if (type === 'application') {
-    const file = Object.hasOwn(apps, value) && apps[value]()
-    if (!file) throw new Error('That app is not supported or was not found.')
+    if (value.startsWith('app:')) {
+      const id = value.slice(4)
+      // Launch only IDs that Windows itself reports as installed.
+      if (!(await listApps()).some((a) => a.id === id)) throw new Error('That app is no longer installed.')
+      return run('explorer.exe', [`shell:AppsFolder\\${id}`])
+    }
+
+    // Fixed app links: these work without knowing where the app is installed.
+    const links = { spotify: 'spotify:', discord: 'discord:' }
+    if (Object.hasOwn(links, value.toLowerCase())) return shell.openExternal(links[value.toLowerCase()])
+
+    const file = Object.hasOwn(apps, value)
+      ? apps[value]()
+      : approved().includes(value) && fs.existsSync(value) && value
+    if (!file) throw new Error('App not found. Edit the button and choose it with Browse.')
     return run(file)
   }
   throw new Error('Unsupported action type.')
 }
 
 module.exports = function registerActions() {
+  ipcMain.handle('nexdeck:pick-app', pickApp)
+  ipcMain.handle('nexdeck:list-apps', listApps)
   ipcMain.handle('nexdeck:launch-action', async (_event, action) => {
     try {
       await launch(action ?? {})
